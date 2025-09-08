@@ -1,4 +1,4 @@
-import { forwardRef, Inject, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, forwardRef, Inject, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, Between, In, Raw } from 'typeorm';
 import { Venta } from './entities/venta.entity';
@@ -21,6 +21,9 @@ import { ConfirmarPagoDto } from './dto/confirmar-pago.dto';
 import { CreateQRDto } from './dto/create-qr.dto';
 import { PedidosService } from 'src/pedidos/pedidos.service';
 import { Pedido } from 'src/pedidos/entities/pedido.entity';
+import { ConfirmacionPagoQR } from './entities/confirmaciones-pago-qr.entity';
+import { QrGenerados } from './entities/qr-generados.entity';
+
 @Injectable()
 export class VentasService {
   constructor(
@@ -35,9 +38,11 @@ export class VentasService {
     private readonly inventarioService: InventarioService,
     private readonly movimientosService: MovimientosAlmacenService,
     private readonly descuentosService: DescuentosService,
-    @InjectRepository(Pedido)
-    private readonly pedidoRepository: Repository<Pedido>,
+    @InjectRepository(ConfirmacionPagoQR)
+    private readonly confirmacionPagoQRRepository: Repository<ConfirmacionPagoQR>,
 
+    @InjectRepository(QrGenerados)
+    private readonly qrGeneradosRepository: Repository<QrGenerados>,
     @Inject(forwardRef(() => ClientesService))
     private readonly clientesService: ClientesService,
     private readonly dataSource: DataSource,
@@ -51,7 +56,7 @@ export class VentasService {
     await queryRunner.startTransaction();
 
     try {
-      const { detalles, ventaAlContado, descuento, subtotal, aliasQR, idQR, estadoPago, qr, efectivo, ...ventaData } = createVentaDto;
+      const { detalles, ventaAlContado, descuento, subtotal, aliasQR, idQR, ...ventaData } = createVentaDto;
       let descuentoD = null;
       let totalNeto = subtotal;
       let descuentoTotal = 0;
@@ -86,36 +91,29 @@ export class VentasService {
         glosa: ventaData.glosa,
         montoRecibido: ventaData.montoRecibido,
         tipo_pago: ventaData.tipo_pago,
-        aliasQR: aliasQR,
-        idQR: idQR,
-        confirmacion_pago: estadoPago,
-        qr: qr,
-        efectivo: efectivo
+        montoQR: ventaData.montoQR,
+        montoEfectivo: ventaData.montoEfectivo
       });
       const ventaGuardada = await queryRunner.manager.save(Venta, venta);
 
       // Generar código único
       ventaGuardada.codigo = `V${(ventaGuardada.increment || 1).toString().padStart(4, '0')}`;
 
+      //Si el pago hubo un qr Buscar
+      if (ventaGuardada.tipo_pago !== 'EFECTIVO') {
+        console.log(idQR);
+        
+        //Buscar el qr
+        const registro = await queryRunner.manager.findOne(QrGenerados, { where: { idQR: idQR } });
 
-      // if (isQRPerf) {
-      //   //Funcion QR
-      //   if (venta.tipo_pago != "EFECTIVO") {
+        console.log(registro);
+        registro.venta = ventaGuardada;
 
-      //     const qr = await this.generarQR(
-      //       { monto: ventaGuardada.total, detalle: "Nueva venta por QR", codigo: ventaGuardada.codigo, alias: 'Ventas Bless-' },
-      //       user.tokenQR
-      //     )
-      //     ventaGuardada.QR_URL = qr.urlQR;
-      //     venta.idQR = qr.idQr;
-      //     venta.aliasQR = `Ventas Bless-${ventaGuardada.codigo}`
-      //   } else {
-      //     //Si la venta fue en efectivo 
-      //     ventaGuardada.estadoPago = 'PAGADO';
-      //     ventaGuardada.confirmacion_pago = true;
-      //   }
+        
 
-      // }
+        await queryRunner.manager.save(registro);
+      }
+
       await queryRunner.manager.save(Venta, ventaGuardada);
 
       // Validar y guardar los detalles de la venta
@@ -147,7 +145,7 @@ export class VentasService {
       // Buscar la venta existente con sus detalles
       const venta = await this.findOne(id);
 
-      const { detalles, descuento, subtotal, montoRecibido, ...ventaData } = updateVentaDto;
+      const { detalles, descuento, subtotal, montoRecibido, montoEfectivo, montoQR, ...ventaData } = updateVentaDto;
 
       const client = await queryRunner.manager.findOne(Cliente, { where: { id: updateVentaDto.cliente } });
 
@@ -177,6 +175,9 @@ export class VentasService {
       venta.porcentajeDescuento = descuentoD ? descuentoD.porcentaje : null;
       venta.descuento = descuentoD ? descuentoD : null;
       venta.montoRecibido = montoRecibido;
+      venta.montoQR = montoQR;
+      venta.montoEfectivo = montoEfectivo;
+
       // Guardar la venta actualizada
       const VG = await queryRunner.manager.save(Venta, venta);
 
@@ -359,7 +360,7 @@ export class VentasService {
     if (fechaInicio === 'xx' && fechaFin === 'xx') {
       return this.ventasRepository.find({
         where: isAdmin ? {} : { vendedor: { id: user.id } },
-        relations: ['detalles', 'detalles.producto', 'almacen', 'cliente', 'vendedor', 'caja'],
+        relations: ['detalles', 'detalles.producto', 'almacen', 'cliente', 'vendedor', 'caja', 'qr'],
       });
     }
 
@@ -388,7 +389,7 @@ export class VentasService {
 
       const ventas = await this.ventasRepository.find({
         where: whereConditions,
-        relations: ['detalles', 'detalles.producto', 'almacen', 'cliente', 'vendedor', 'caja'],
+        relations: ['detalles', 'detalles.producto', 'almacen', 'cliente', 'vendedor', 'caja', 'qr'],
       });
 
       return ventas;
@@ -405,7 +406,7 @@ export class VentasService {
   async findOne(id: string): Promise<Venta> {
     const venta = await this.ventasRepository.findOne({
       where: { id },
-      relations: ['detalles', 'almacen', 'detalles.producto', 'detalles', 'cliente', 'descuento', 'vendedor'],
+      relations: ['detalles', 'almacen', 'detalles.producto', 'detalles', 'cliente', 'descuento', 'vendedor','qr'],
     });
 
     if (!venta) {
@@ -552,7 +553,7 @@ export class VentasService {
     // 4. Preparar el objeto con los datos que enviamos al proveedor de QR
     const datos = {
       alias: alias + codigo,                   // Identificador único de la transacción
-      callback: "https://dev-sip.mc4.com.bo/admin/servicios", // URL de retorno para notificaciones
+      callback: "https://api.items.bo/blessburger/api/ventas/confirmarPago", // URL de retorno para notificaciones
       detalleGlosa: detalle,                            // Descripción de la venta
       monto: monto,                                     // Monto a cobrar
       moneda: "BOB",                                    // Moneda
@@ -564,7 +565,7 @@ export class VentasService {
     try {
       // 5. Llamar al endpoint que genera el QR con POST, pasando ApiKey por query y token en headers
       const respuesta = await axios.post(
-        `https://dev-sip.mc4.com.bo:8443/api/v1/generaQr?ApiKey=${process.env.APIKEY_EMPRESA}`,
+        `https://sip.mc4.com.bo:8443/api/v1/generaQr?ApiKey=${process.env.APIKEY_EMPRESA}`,
         datos,
         {
           headers: {
@@ -574,27 +575,46 @@ export class VentasService {
         }
       );
 
-      // 6. Extraer la imagen en base64 que devuelve el proveedor
-      const base64Image = respuesta.data.objeto.imagenQr;
+      if (respuesta.data.codigo === '9999') {
+        console.log(respuesta.data);
 
-      // 7. Subir esa imagen a Cloudinary para obtener una URL pública
-      const uploadResult = await cloudinary.uploader.upload(
-        `data:image/png;base64,${base64Image}`,
-        {
-          folder: 'qrs',
-          public_id: `qr_${codigo}_${Date.now()}`, // Nombre único en Cloudinary
-        }
-      );
+        throw new BadRequestException('Hubo un error al generar el QR');
+      } else {
 
-      // 8. Devolver la URL segura donde se aloja el QR
-      return {
-        ...respuesta.data.objeto,
-        imagenQRurl: uploadResult.secure_url
-      };
+        // 6. Extraer la imagen en base64 que devuelve el proveedor
+        const base64Image = respuesta.data.objeto.imagenQr;
+
+        // 7. Subir esa imagen a Cloudinary para obtener una URL pública
+        const uploadResult = await cloudinary.uploader.upload(
+          `data:image/png;base64,${base64Image}`,
+          {
+            folder: 'qrs',
+            public_id: `qr_${codigo}_${Date.now()}`, // Nombre único en Cloudinary
+          }
+        );
+        //Crear el registro
+        const registro = await this.qrGeneradosRepository.create({
+          aliasQR: datos.alias,
+          codigo: codigo,
+          fecha: moment().tz("America/La_Paz").format("YYYY-MM-DD HH:mm:ss"),
+          fechaExpiracion: moment(datos.fechaVencimiento, "DD/MM/YYYY").toDate(),
+          idQR: respuesta.data.objeto.idQr,
+          QR_URL: uploadResult.secure_url,
+        })
+
+
+        await this.qrGeneradosRepository.save(registro);
+
+        // 8. Devolver la URL segura donde se aloja el QR
+        return {
+          ...respuesta.data.objeto,
+          imagenQRurl: uploadResult.secure_url
+        };
+      }
 
     } catch (error) {
       // 9. En caso de error en la generación o subida, lo reportamos
-      console.error('Error al generar QR o subir a Cloudinary:', error);
+      console.error('Error al generar QR o subir a Cloudinary:');
       throw new Error('No se pudo generar ni subir el QR');
     }
   }
@@ -655,74 +675,12 @@ export class VentasService {
     );
   }
 
-  private async generarQR(dto: CreateQRDto, token: string) {
-    const { alias, codigo, detalle, monto } = dto;
-    // 1. Calcular la fecha de vencimiento: mañana (hoy + 1 día)
-    const mañana = new Date();
-    mañana.setDate(mañana.getDate() + 1);
-
-    // 2. Formatear día y mes a dos dígitos (p. ej. '07' en lugar de '7')
-    const dia = String(mañana.getDate()).padStart(2, "0");
-    const mes = String(mañana.getMonth() + 1).padStart(2, "0");
-    const año = mañana.getFullYear();
-    // 3. Construir la cadena 'dd/mm/YYYY'
-    const fechaVencimientoFormato = `${dia}/${mes}/${año}`;
-
-    // 4. Preparar el objeto con los datos que enviamos al proveedor de QR
-    const datos = {
-      alias: alias + codigo,                   // Identificador único de la transacción
-      callback: "https://dev-sip.mc4.com.bo/admin/servicios", // URL de retorno para notificaciones
-      detalleGlosa: detalle,                            // Descripción de la venta
-      monto: monto,                                     // Monto a cobrar
-      moneda: "BOB",                                    // Moneda
-      fechaVencimiento: fechaVencimientoFormato,        // Fecha límite de pago
-      tipoSolicitud: "API",                             // Indica el canal de solicitud
-      unicoUso: true                                    // QR de un solo uso
-    };
-
-    try {
-      // 5. Llamar al endpoint que genera el QR con POST, pasando ApiKey por query y token en headers
-      const respuesta = await axios.post(
-        `https://dev-sip.mc4.com.bo:8443/api/v1/generaQr?ApiKey=${process.env.APIKEY_EMPRESA}`,
-        datos,
-        {
-          headers: {
-            apikeyServicio: process.env.APIKEY_EMPRESA,
-            Authorization: "Bearer " + token
-          }
-        }
-      );
-
-      // 6. Extraer la imagen en base64 que devuelve el proveedor
-      const base64Image = respuesta.data.objeto.imagenQr;
-
-      // 7. Subir esa imagen a Cloudinary para obtener una URL pública
-      const uploadResult = await cloudinary.uploader.upload(
-        `data:image/png;base64,${base64Image}`,
-        {
-          folder: 'qrs',
-          public_id: `qr_${codigo}_${Date.now()}`, // Nombre único en Cloudinary
-        }
-      );
-
-      // 8. Devolver la URL segura donde se aloja el QR
-      return {
-        ...respuesta.data.objecto,
-        urlQR: uploadResult.secure_url
-      };
-
-    } catch (error) {
-      // 9. En caso de error en la generación o subida, lo reportamos
-      console.error('Error al generar QR o subir a Cloudinary:', error);
-      throw new Error('No se pudo generar ni subir el QR');
-    }
-  }
 
   // Verificacion de Estado QR
   // Método asincrónico para verificar el estado de un QR asociado a un alias
   public async verificarEstadoQR(alias: string, token: string): Promise<'PAGADO' | 'PENDIENTE' | 'INHABILITADO' | string> {
     // Endpoint del proveedor
-    const url = 'https://dev-sip.mc4.com.bo:8443/api/v1/estadoTransaccion';
+    const url = 'https://sip.mc4.com.bo:8443/api/v1/estadoTransaccion';
 
     // Body de la petición
     const body = { alias };
@@ -751,56 +709,52 @@ export class VentasService {
   }
 
   //Confirmar el Pago de QR
-  public async confirmarPagoQR(data: ConfirmarPagoDto): Promise<object> {
-    const { alias, idQr } = data;
+  public async confirmarPagoQR(data: ConfirmarPagoDto): Promise<{ codigo: string; mensaje: string }> {
+    const { alias, idQr, cuentaCliente, documentoCliente, fechaproceso, moneda, monto, nombreCliente, numeroOrdenOriginante } = data;
 
-    // Buscar primero en ventas
-    let venta = null;
-    if (idQr) {
-      venta = await this.ventasRepository.findOne({
-        where: { idQR: idQr, aliasQR: alias },
-      });
-    } else {
-      venta = await this.ventasRepository.findOne({
-        where: { aliasQR: alias },
-      });
+    const registro = await this.qrGeneradosRepository.findOne({
+      where: { aliasQR: alias, idQR: idQr },
+      relations: ["confirmaciones"],
+    });
+
+    if (!registro) {
+      return {
+        codigo: "9999",
+        mensaje: "Registro no encontrado",
+      };
     }
 
-    if (venta) {
-      venta.confirmacion_pago = true;
-      venta.estado = true;
-      venta.estadoPago = "PAGADO";
-      await this.ventasRepository.save(venta);
-    } else {
-      // Buscar en pedidos
-      let pedido = null;
-      if (idQr) {
-        pedido = await this.pedidoRepository.findOne({
-          where: { aliasQR: alias, idQR: idQr },
-        });
-      } else {
-        pedido = await this.pedidoRepository.findOne({
-          where: { aliasQR: alias },
-        });
-      }
-
-      if (pedido) {
-        pedido.estadoPago = "PAGADO";
-        pedido.confirmacion_pago = true;
-        await this.pedidoRepository.save(pedido);
-      } else {
-        return {
-          codigo: "9999",
-          mensaje: "Registro no encontrado",
-        };
-      }
+    if (registro.confirmacion_pago) {
+      return {
+        codigo: "0000",
+        mensaje: "El QR ya fue confirmado anteriormente",
+      };
     }
 
-    return {
-      codigo: "0000",
-      mensaje: "Registro Exitoso",
-    };
+    // Transacción
+    return await this.qrGeneradosRepository.manager.transaction(async (manager) => {
+      registro.confirmacion_pago = true;
+      await manager.save(registro);
+
+      const confirmacionQR = manager.create(this.confirmacionPagoQRRepository.target, {
+        alias,
+        cuentaCliente,
+        documentoCliente,
+        fechaproceso,
+        nombreCliente,
+        numeroOrdenOriginante,
+        qr: { id: registro.id },
+      });
+
+      await manager.save(confirmacionQR);
+
+      return {
+        codigo: "0000",
+        mensaje: "Registro Exitoso",
+      };
+    });
   }
+
 
 }
 

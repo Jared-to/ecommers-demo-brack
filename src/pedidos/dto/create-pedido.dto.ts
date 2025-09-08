@@ -59,14 +59,6 @@ export class CreatePedidoDto {
   @IsString()
   idQR?: string
 
-  @IsOptional()
-  @IsString()
-  aliasQR?: string
-
-
-  @IsOptional()
-  @IsString()
-  qr: string
 }
 
 export class CreateDetallePedidoDto {

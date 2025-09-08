@@ -52,9 +52,9 @@ export class PedidosController {
     return this.pedidosService.reanudarPedido(id, user);
   }
 
-  @Post('confirmar/:id/:id_caja/:user/:metodo_pago/:alias/:idQR')
-  confirmarPedido(@Param('id') id: string, @Param('id_caja') caja: string, @Param('user') user: string, @Param('metodo_pago') metodoPago: string,) {
-    return this.pedidosService.pedidoVenta(id, caja, user, metodoPago);
+  @Post('confirmar/:id/:id_caja/:user/:metodo_pago/:idQR')
+  confirmarPedido(@Param('id') id: string, @Param('id_caja') caja: string, @Param('user') user: string, @Param('metodo_pago') metodoPago: string, @Param('idQR') idQR: string,) {
+    return this.pedidosService.pedidoVenta(id, caja, user, metodoPago,idQR);
   }
 
   @Delete('/:id')

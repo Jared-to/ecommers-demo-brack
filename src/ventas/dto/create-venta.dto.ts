@@ -54,11 +54,19 @@ export class CreateVentaDto {
   @IsOptional()
   montoRecibido?: number;
 
+  @IsOptional()
+  @IsNumber()
+  montoQR?: number;
+
+  @IsOptional()
+  @IsNumber()
+  montoEfectivo?: number;
+
   @IsUUID()
   @IsOptional()
   descuento?: string;
 
-  @IsEnum(['EFECTIVO', 'QR', 'TRANSFERENCIA','QR-EFECTIVO'])
+  @IsEnum(['EFECTIVO', 'QR', 'QR-EFECTIVO'])
   tipo_pago: string;
 
   @IsString()
@@ -82,14 +90,6 @@ export class CreateVentaDto {
   @IsOptional()
   @IsBoolean()
   estadoPago?: boolean;
-
-  @IsOptional()
-  @IsNumber()
-  qr?: number;
-
-  @IsOptional()
-  @IsNumber()
-  efectivo?: number;
 
   @IsArray()
   @IsOptional()
