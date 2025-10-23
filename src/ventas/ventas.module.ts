@@ -16,6 +16,7 @@ import { ClientesModule } from 'src/clientes/clientes.module';
 import { PedidosModule } from 'src/pedidos/pedidos.module';
 import { ConfirmacionPagoQR } from './entities/confirmaciones-pago-qr.entity';
 import { QrGenerados } from './entities/qr-generados.entity';
+import { NotificacionesModule } from 'src/notificaciones/notificaciones.module';
 
 @Module({
   imports: [
@@ -28,7 +29,7 @@ import { QrGenerados } from './entities/qr-generados.entity';
     DescuentosModule,
     forwardRef(() => ClientesModule),
     forwardRef(() => PedidosModule),
-
+    NotificacionesModule
   ],
   controllers: [VentasController],
   providers: [VentasService],

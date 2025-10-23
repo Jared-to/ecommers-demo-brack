@@ -58,7 +58,6 @@ export class AuthController {
 
 
   @Patch('deactivate/:id')
-  @Auth(ValidRoles.admin)
   deactivateUser(
     @Param('id', ParseUUIDPipe) id: string
   ) {

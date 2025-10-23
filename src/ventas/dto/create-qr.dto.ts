@@ -5,7 +5,7 @@ export class CreateQRDto {
   detalle: string;
 
   @IsNumber()
-  @Min(1)
+  @Min(0.1)
   monto: number;
 
   @IsString()

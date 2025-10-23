@@ -42,5 +42,6 @@ export class QrGenerados {
   pedido: Pedido;
 
   @OneToOne(() => ConfirmacionPagoQR, (confirmacion) => confirmacion.qr)
+  @JoinColumn({ name: 'confirmacion_id' })
   confirmacionQR: ConfirmacionPagoQR;
 }

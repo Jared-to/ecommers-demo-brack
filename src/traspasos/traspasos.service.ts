@@ -122,7 +122,7 @@ export class TraspasosService {
     try {
       const traspaso = await this.dataSource.getRepository(Traspaso).findOne({
         where: { id },
-        relations: ['almacenOrigen', 'almacenDestino', 'detalles', 'detalles.inventario', 'detalles.inventario.product', 'detalles.inventario.product.categoria'],
+        relations: ['almacenOrigen', 'almacenDestino', 'detalles', 'detalles.inventario', 'detalles.inventario.product', 'detalles.inventario.product.categoria','responsable'],
       });
 
       if (!traspaso) {

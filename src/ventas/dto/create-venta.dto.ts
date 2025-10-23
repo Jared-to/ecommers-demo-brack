@@ -56,11 +56,11 @@ export class CreateVentaDto {
 
   @IsOptional()
   @IsNumber()
-  montoQR?: number;
+  qr?: number;
 
   @IsOptional()
   @IsNumber()
-  montoEfectivo?: number;
+  efectivo?: number;
 
   @IsUUID()
   @IsOptional()

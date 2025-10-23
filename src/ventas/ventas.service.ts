@@ -23,6 +23,7 @@ import { PedidosService } from 'src/pedidos/pedidos.service';
 import { Pedido } from 'src/pedidos/entities/pedido.entity';
 import { ConfirmacionPagoQR } from './entities/confirmaciones-pago-qr.entity';
 import { QrGenerados } from './entities/qr-generados.entity';
+import { NotificacionesService } from 'src/notificaciones/notificaciones.service';
 
 @Injectable()
 export class VentasService {
@@ -37,6 +38,7 @@ export class VentasService {
     private readonly varianteRepository: Repository<VarianteProducto>,
     private readonly inventarioService: InventarioService,
     private readonly movimientosService: MovimientosAlmacenService,
+    private readonly notificationsService: NotificacionesService,
     private readonly descuentosService: DescuentosService,
     @InjectRepository(ConfirmacionPagoQR)
     private readonly confirmacionPagoQRRepository: Repository<ConfirmacionPagoQR>,
@@ -91,8 +93,8 @@ export class VentasService {
         glosa: ventaData.glosa,
         montoRecibido: ventaData.montoRecibido,
         tipo_pago: ventaData.tipo_pago,
-        montoQR: ventaData.montoQR,
-        montoEfectivo: ventaData.montoEfectivo
+        montoQR: ventaData.qr,
+        montoEfectivo: ventaData.efectivo
       });
       const ventaGuardada = await queryRunner.manager.save(Venta, venta);
 
@@ -101,15 +103,13 @@ export class VentasService {
 
       //Si el pago hubo un qr Buscar
       if (ventaGuardada.tipo_pago !== 'EFECTIVO') {
-        console.log(idQR);
-        
+
         //Buscar el qr
         const registro = await queryRunner.manager.findOne(QrGenerados, { where: { idQR: idQR } });
 
-        console.log(registro);
         registro.venta = ventaGuardada;
 
-        
+
 
         await queryRunner.manager.save(registro);
       }
@@ -125,6 +125,15 @@ export class VentasService {
       // Registrar movimientos de inventario
       await this.registrarMovimientosInventario(detalles, ventaGuardada.codigo, ventaData.almacen);
 
+      this.notificationsService.sendEvent({
+        type: 'ventaCreada',
+        payload: {
+          rol: ['admin',],
+          tipo: 'venta',
+          mensaje: `Nueva Venta - ${ventaGuardada?.codigo} - ${ventaGuardada.nombreCliente}`,
+          fecha: ventaGuardada.fecha,
+        },
+      });
       await queryRunner.commitTransaction();
       return this.findOne(ventaGuardada.id);
     } catch (error) {
@@ -145,7 +154,7 @@ export class VentasService {
       // Buscar la venta existente con sus detalles
       const venta = await this.findOne(id);
 
-      const { detalles, descuento, subtotal, montoRecibido, montoEfectivo, montoQR, ...ventaData } = updateVentaDto;
+      const { detalles, descuento, subtotal, montoRecibido, efectivo, qr, ...ventaData } = updateVentaDto;
 
       const client = await queryRunner.manager.findOne(Cliente, { where: { id: updateVentaDto.cliente } });
 
@@ -175,8 +184,8 @@ export class VentasService {
       venta.porcentajeDescuento = descuentoD ? descuentoD.porcentaje : null;
       venta.descuento = descuentoD ? descuentoD : null;
       venta.montoRecibido = montoRecibido;
-      venta.montoQR = montoQR;
-      venta.montoEfectivo = montoEfectivo;
+      venta.montoQR = qr;
+      venta.montoEfectivo = efectivo;
 
       // Guardar la venta actualizada
       const VG = await queryRunner.manager.save(Venta, venta);
@@ -243,7 +252,6 @@ export class VentasService {
           const clave = `${detalleNuevo.id_producto}-${detalleNuevo.nombreVariante}`;
           return !detallesActualesMap.has(clave); // Si no estaba antes, es nuevo
         });
-        console.log(detallesAModificar);
 
 
         // **Procesar productos eliminados**
@@ -370,8 +378,8 @@ export class VentasService {
       if (user && !isAdmin) {
         whereConditions.vendedor = { id: user.id };
       }
-      const fechaInicioFormat = formatDateToYMD(fechaInicio);
-      const fechaFinFormat = formatDateToYMD(fechaFin);
+      const fechaInicioFormat = (fechaInicio);
+      const fechaFinFormat = (fechaFin);
 
       if (fechaInicioFormat && fechaFinFormat) {
         whereConditions.fecha = Raw(alias => `
@@ -406,7 +414,7 @@ export class VentasService {
   async findOne(id: string): Promise<Venta> {
     const venta = await this.ventasRepository.findOne({
       where: { id },
-      relations: ['detalles', 'almacen', 'detalles.producto', 'detalles', 'cliente', 'descuento', 'vendedor','qr'],
+      relations: ['detalles', 'almacen', 'detalles.producto', 'detalles', 'cliente', 'descuento', 'vendedor', 'qr'],
     });
 
     if (!venta) {
@@ -501,6 +509,77 @@ export class VentasService {
     }
   }
 
+  async obtenerDatosVentas(tipo: 'semana' | 'mes' | 'todo') {
+    const today = new Date();
+    let pData: number[] = [];
+    let xLabels: string[] = [];
+
+    if (tipo === 'semana') {
+      const dias = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+      const lunes = new Date(today);
+      lunes.setDate(today.getDate() - today.getDay() + 1); // lunes de esta semana
+
+      for (let i = 0; i < 7; i++) {
+        const fechaInicio = new Date(lunes);
+        fechaInicio.setDate(lunes.getDate() + i);
+
+        const fechaFin = new Date(fechaInicio);
+        fechaFin.setDate(fechaInicio.getDate() + 1);
+
+        const cantidad = await this.ventasRepository.count({
+          where: {
+            fecha: Between(fechaInicio, fechaFin),
+          },
+        });
+
+        pData.push(cantidad);
+      }
+
+      xLabels = dias;
+    }
+
+    if (tipo === 'mes') {
+      const year = today.getFullYear();
+      const month = today.getMonth();
+      const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+      for (let i = 1; i <= daysInMonth; i++) {
+        const fechaInicio = new Date(year, month, i);
+        const fechaFin = new Date(year, month, i + 1);
+
+        const cantidad = await this.ventasRepository.count({
+          where: {
+            fecha: Between(fechaInicio, fechaFin),
+          },
+        });
+
+        pData.push(cantidad);
+        xLabels.push(i.toString());
+      }
+    }
+
+    if (tipo === 'todo') {
+      const meses = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+      const year = today.getFullYear();
+
+      for (let m = 0; m < 12; m++) {
+        const fechaInicio = new Date(year, m, 1);
+        const fechaFin = new Date(year, m + 1, 1);
+
+        const cantidad = await this.ventasRepository.count({
+          where: {
+            fecha: Between(fechaInicio, fechaFin),
+          },
+        });
+
+        pData.push(cantidad);
+      }
+
+      xLabels = meses;
+    }
+
+    return { pData, xLabels };
+  }
   async findClients(id_cliente: string): Promise<Venta[]> {
     const ventas = await this.ventasRepository.find({
       where: { cliente: { id: id_cliente } },
@@ -553,7 +632,7 @@ export class VentasService {
     // 4. Preparar el objeto con los datos que enviamos al proveedor de QR
     const datos = {
       alias: alias + codigo,                   // Identificador único de la transacción
-      callback: "https://api.items.bo/blessburger/api/ventas/confirmarPago", // URL de retorno para notificaciones
+      callback: "https://api.items.bo/ecommers-demo/api/ventas/confirmarPago", // URL de retorno para notificaciones
       detalleGlosa: detalle,                            // Descripción de la venta
       monto: monto,                                     // Monto a cobrar
       moneda: "BOB",                                    // Moneda
@@ -576,7 +655,6 @@ export class VentasService {
       );
 
       if (respuesta.data.codigo === '9999') {
-        console.log(respuesta.data);
 
         throw new BadRequestException('Hubo un error al generar el QR');
       } else {
@@ -700,6 +778,20 @@ export class VentasService {
       const estado = resp.data?.objeto?.estadoActual;
 
 
+      //buscar registro
+      if (estado === 'PAGADO') {
+        await this.confirmarPagoQR({
+          alias: resp.data.objeto.alias,
+          idQr: resp.data.objeto.idQr,
+          cuentaCliente: resp.data.objeto.cuentaCliente,
+          documentoCliente: resp.data.objeto.documentoCliente,
+          moneda: resp.data.objeto.moneda,
+          monto: resp.data.objeto.monto,
+          nombreCliente: resp.data.objeto.nombreCliente,
+          numeroOrdenOriginante: resp.data.objeto.numeroOrdenOriginante
+        })
+      }
+
       return estado || 'PAGADO';
 
     } catch (error) {
@@ -712,9 +804,10 @@ export class VentasService {
   public async confirmarPagoQR(data: ConfirmarPagoDto): Promise<{ codigo: string; mensaje: string }> {
     const { alias, idQr, cuentaCliente, documentoCliente, fechaproceso, moneda, monto, nombreCliente, numeroOrdenOriginante } = data;
 
+
     const registro = await this.qrGeneradosRepository.findOne({
       where: { aliasQR: alias, idQR: idQr },
-      relations: ["confirmaciones"],
+      relations: ["confirmacionQR"],
     });
 
     if (!registro) {
@@ -725,9 +818,17 @@ export class VentasService {
     }
 
     if (registro.confirmacion_pago) {
+
+      //Si ya esta confirmado remplazar datos anteriores
+      registro.confirmacionQR.cuentaCliente = cuentaCliente;
+      registro.confirmacionQR.documentoCliente = documentoCliente;
+      registro.confirmacionQR.nombreCliente = nombreCliente;
+      registro.confirmacionQR.numeroOrdenOriginante = numeroOrdenOriginante;
+
+      await this.confirmacionPagoQRRepository.save(registro.confirmacionQR);
       return {
         codigo: "0000",
-        mensaje: "El QR ya fue confirmado anteriormente",
+        mensaje: "Registro Exitoso",
       };
     }
 
@@ -740,7 +841,7 @@ export class VentasService {
         alias,
         cuentaCliente,
         documentoCliente,
-        fechaproceso,
+        // fechaproceso,
         nombreCliente,
         numeroOrdenOriginante,
         qr: { id: registro.id },

@@ -19,7 +19,7 @@ export class DetallePedido {
   @Column('int')
   cantidad: number;
 
-  @Column('int')
+  @Column('float', { nullable: true })
   precio: number;
 
   @Column('text')
